@@ -123,12 +123,12 @@ file_put_contents('output.png', $png->build());
 | Add, delete and replace chunks | `pngaddchunk.php`, `pngdelchunk.php`, `pngreplacechunk.php` (add / replace support only iCCP and gAMA. Without `-t` they list the chunks) |
 | Check and fix CRCs | `pngcrc.php` (`-c` rebuilds) |
 | Rebuild | `pngrebuild.php` |
-| Show and change filter types | `pngfilter.php` (`-s` summary, `-n <filter>` change) |
+| Show and change filter types | `pngfilter.php` (`-s` for counts, `-r 0..4` to preserve pixels. Both support Adam7.) |
 | Extract embedded PNGs | `pngextract.php` (finds PNG signatures in a file and writes `<prefix>NNNN.png`) |
 
 # Known limitations
 
-- `pngfilter.php -n` (`changeFilter()`) only rewrites the filter type byte of each row and does not re-filter the pixels, so the image changes. It also ignores interlace (so does `dumpFilter()`).
+- Legacy `-n` (`changeFilter()`) edits just the filter bytes, changing pixels and ignoring interlace. Use `-r` (`refilter()`) to preserve pixels. It recompresses IDAT into a single chunk and removes obsolete iDOT offsets. APNG fdAT chunks are untouched.
 - `pngaddchunk.php` adds a chunk even if one of the same type already exists.
 
 # Test

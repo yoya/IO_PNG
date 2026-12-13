@@ -18,6 +18,7 @@ class IO_PNG {
     const SIGNATURE = "\x89\x50\x4E\x47\x0D\x0A\x1A\x0A";
     const SIGNATURE_JNG = "\x8B\x4A\x4E\x47\x0D\x0A\x1A\x0A";
     function parse($pngdata) {
+        $this->_chunkList = array();
         $bit = new IO_Bit();
         $bit->input($pngdata);
         $this->_pngdata = $pngdata;
@@ -446,35 +447,138 @@ class IO_PNG {
         }
         return $ncomp;
     }
+    // PNG filters operate on bytes, including packed pixels and 16-bit samples.
+    private static function predictor($type, $a, $b, $c) {
+        switch ($type) {
+        case 0: return 0;
+        case 1: return $a;
+        case 2: return $b;
+        case 3: return ($a + $b) >> 1;
+        case 4: // Paeth
+            $pa = abs($b - $c);
+            $pb = abs($a - $c);
+            $pc = abs($a + $b - 2 * $c);
+            if (($pa <= $pb) && ($pa <= $pc)) {
+                return $a;
+            }
+            return ($pb <= $pc) ? $b : $c;
+        }
+        throw new Exception("Unknown PNG filter");
+    }
+
+    // Each Adam7 pass starts with its own zero previous row.
+    private static function passes($ihdr) {
+        $layout = [[0, 0, 1, 1]];
+        if ($ihdr['Interlace'] == 1) {
+            $layout = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4],
+                       [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+        } else if ($ihdr['Interlace'] != 0) {
+            throw new Exception("Unknown PNG interlace method");
+        }
+        $bits = self::getNCompByColorType($ihdr['ColorType']) * $ihdr['BitDepth'];
+        $passes = [];
+        foreach ($layout as $pass) {
+            list($x, $y, $dx, $dy) = $pass;
+            $w = (int)ceil(($ihdr['Width'] - $x) / $dx);
+            $h = (int)ceil(($ihdr['Height'] - $y) / $dy);
+            if (($w > 0) && ($h > 0)) {
+                $passes[] = [$h, (int)ceil($w * $bits / 8), (int)ceil($bits / 8)];
+            }
+        }
+        return $passes;
+    }
+
+    // Unlike changeFilter(), refilter() preserves the reconstructed scanlines.
+    function refilter($filter) {
+        if (! is_int($filter) || ($filter < 0) || ($filter > 4)) {
+            throw new Exception("Expected a PNG filter from 0 to 4");
+        }
+        $ihdr = $this->getIHDRdata();
+        if (! $ihdr || ! $ihdr['Width'] || ! $ihdr['Height'] || ! $ihdr['BitDepth'] ||
+            $ihdr['Compression'] || $ihdr['Filter']) {
+            throw new Exception("Missing or unsupported IHDR");
+        }
+        $passes = self::passes($ihdr);
+        $size = 0;
+        foreach ($passes as $pass) {
+            $size += $pass[0] * (1 + $pass[1]);
+        }
+        $data = $this->getIDATdata();
+        if (! is_int($size) || ! $data || (($rows = @gzuncompress($data, $size)) === false) ||
+            (strlen($rows) !== $size)) {
+            throw new Exception("IDAT size does not match IHDR");
+        }
+        $pos = 0;
+        foreach ($passes as $pass) {
+            list($height, $bytes, $bpp) = $pass;
+            $prev = str_repeat("\0", $bytes);
+            for ($y = 0; $y < $height; $y++) {
+                $old = ord($rows[$pos]);
+                $rows[$pos++] = chr($filter);
+                $row = '';
+                for ($x = 0; $x < $bytes; $x++) {
+                    $a = ($x < $bpp) ? 0 : ord($row[$x - $bpp]);
+                    $b = ord($prev[$x]);
+                    $c = ($x < $bpp) ? 0 : ord($prev[$x - $bpp]);
+                    $v = (ord($rows[$pos]) + self::predictor($old, $a, $b, $c)) & 255;
+                    $row .= chr($v);
+                    $rows[$pos++] = chr(($v - self::predictor($filter, $a, $b, $c)) & 255);
+                }
+                $prev = $row;
+            }
+        }
+        $data = gzcompress($rows);
+        if ($data === false) {
+            throw new Exception("Cannot compress IDAT");
+        }
+        // Keep the first IDAT's position. iDOT offsets refer to the old stream.
+        $written = false;
+        foreach ($this->_chunkList as $index => $chunk) {
+            if ($chunk['Name'] === 'iDOT') {
+                unset($this->_chunkList[$index]);
+            } else if ($chunk['Name'] === 'IDAT') {
+                if ($written) {
+                    unset($this->_chunkList[$index]);
+                } else {
+                    $this->_chunkList[$index] = ['Size' => strlen($data), 'Name' => 'IDAT',
+                                                 'Data' => $data, 'CRC' => crc32('IDAT'.$data)];
+                    $written = true;
+                }
+            }
+        }
+        $this->_chunkList = array_values($this->_chunkList);
+    }
     function dumpFilter($opts = Array()) {
-        $summalize = $opts["summalize"];
+        $summalize = ! empty($opts["summalize"]);
         $ihdr = $this->getIHDRdata();
         if ($ihdr === false) {
             fprintf(STDERR, "Error: not found IDHR chunk\n");
             return ;
         }
-        $width     = $ihdr['Width'];
-        $height    = $ihdr['Height'];
-        $bitdepth  = $ihdr['BitDepth'];
-        $colortype = $ihdr['ColorType'];
         $idat_data = $this->getIDATdata();
         if ($idat_data === "") {
             fprintf(STDERR, "Error: not found IDAT chunk or zero length\n");
             return ;
         }
         $idat_inflated = gzuncompress($idat_data);
-        //
-        $ncomp = self::getNCompByColorType($colortype);
-        $stride = 1 + (int) ceil($width * $ncomp * $bitdepth / 8);
         $offset = 0;
         $filterTable = [0 => 0, 1 => 0, 2 => 0, 3 => 0, 4 => 0];
-        for ($y = 0 ; $y < $height ; $y++) {
-            $filter = ord($idat_inflated[$offset]);
-            $offset += $stride;
-            if ($summalize) {
-                $filterTable[$filter]++;
-            } else {
-                echo "$filter ";
+        foreach (self::passes($ihdr) as $pass) {
+            list($height, $bytes) = $pass;
+            for ($y = 0; $y < $height; $y++) {
+                if (! isset($idat_inflated[$offset + $bytes])) {
+                    throw new Exception("Truncated PNG scanline");
+                }
+                $filter = ord($idat_inflated[$offset]);
+                $offset += 1 + $bytes;
+                if ($summalize) {
+                    if (! isset($filterTable[$filter])) {
+                        $filterTable[$filter] = 0;
+                    }
+                    $filterTable[$filter]++;
+                } else {
+                    echo "$filter ";
+                }
             }
         }
         if ($summalize) {
