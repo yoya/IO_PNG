@@ -310,7 +310,8 @@ class IO_PNG {
                 $bit_iend->hexdump(0, strlen($idat_inflated));
                 break;
             }
-            if (empty($opts['hexdump']) === false) {
+            // Only chunks from the original file have a source range.
+            if (! empty($opts['hexdump']) && isset($chunk['_offset'], $chunk['_length'])) {
                 $bitio->hexdump($chunk['_offset'], $chunk['_length']);
             }
         }

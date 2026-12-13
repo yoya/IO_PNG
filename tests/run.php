@@ -542,6 +542,14 @@ check('pngfilter -r Up', [0, '', "\x02\x0a\x14\x1e\x02\xfb\xf6\xf1"],
 $png = parsePNG(dataFile('rgba.png'));
 $png->refilter(3);
 check('drop stale iDOT', ['IHDR', 'IDAT', 'IEND'], chunkNames($png));
+// A merged IDAT no longer has a single byte range in the input.
+foreach (['rgb.png', 'rgba.png'] as $name) {
+    $png = parsePNG(dataFile($name));
+    $png->refilter(4);
+    check("hexdump after refilter $name", [], errorsOf(function () use ($png) {
+        $png->dump(['detail' => true, 'hexdump' => true]);
+    }));
+}
 $hdr = chunk('IHDR', pack('NNCCCCC', 3, 3, 8, 0, 0, 0, 1));
 $raw = "\0a\0b\0cd\0e\0f\0ghi";
 $png = parsePNG(IO_PNG::SIGNATURE.$hdr.chunk('IDAT', gzcompress($raw)).chunk('IEND', ''));
