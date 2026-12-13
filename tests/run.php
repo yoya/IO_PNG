@@ -514,5 +514,51 @@ foreach (array('pngdump.php', 'pngrebuild.php', 'pngchunk.php', 'pngcrc.php', 'p
 }
 rmdir($tmpDir);
 
+// Reusing the parser must give the same output as parsing the second file alone.
+$used = new IO_PNG();
+$used->parse(file_get_contents(__DIR__.'/data/gray.png'));
+$second = file_get_contents(__DIR__.'/data/grayalpha.png');
+$used->parse($second);
+$fresh = new IO_PNG();
+$fresh->parse($second);
+check('parse twice: second file only', $fresh->build(), $used->build());
+
+// Known scanlines exercise all five predictors and a packed palette.
+foreach (['gray.png', 'rgb.png', 'palette.png', 'grayalpha.png', 'rgba.png'] as $name) {
+    $plain = parsePNG(dataFile($name));
+    $plain->refilter(0);
+    $expected = gzuncompress($plain->getIDATdata());
+    foreach (range(0, 4) as $filter) {
+        $png = parsePNG(dataFile($name));
+        $png->refilter($filter);
+        $copy = parsePNG($png->build());
+        $copy->refilter(0);
+        check("refilter $name $filter", $expected, gzuncompress($copy->getIDATdata()));
+    }
+}
+list($status, $out, $err) = sample('pngfilter.php', ['-r', '2', '-f', "$dataDir/gray.png"]);
+check('pngfilter -r Up', [0, '', "\x02\x0a\x14\x1e\x02\xfb\xf6\xf1"],
+      [$status, $err, gzuncompress(parsePNG($out)->getIDATdata())]);
+$png = parsePNG(dataFile('rgba.png'));
+$png->refilter(3);
+check('drop stale iDOT', ['IHDR', 'IDAT', 'IEND'], chunkNames($png));
+// A merged IDAT no longer has a single byte range in the input.
+foreach (['rgb.png', 'rgba.png'] as $name) {
+    $png = parsePNG(dataFile($name));
+    $png->refilter(4);
+    check("hexdump after refilter $name", [], errorsOf(function () use ($png) {
+        $png->dump(['detail' => true, 'hexdump' => true]);
+    }));
+}
+$hdr = chunk('IHDR', pack('NNCCCCC', 3, 3, 8, 0, 0, 0, 1));
+$raw = "\0a\0b\0cd\0e\0f\0ghi";
+$png = parsePNG(IO_PNG::SIGNATURE.$hdr.chunk('IDAT', gzcompress($raw)).chunk('IEND', ''));
+$png->refilter(2);
+check('Adam7 restarts at each pass', "\2a\2b\2cd\2e\2\1\2ghi", gzuncompress($png->getIDATdata()));
+ob_start();
+$png->dumpFilter();
+check('Adam7 filters', "2 2 2 2 2 2 \n", ob_get_clean());
+checkThrows('bad filter', function() use ($png) { $png->refilter(5); });
+
 echo "passed: $passed, failed: $failed".PHP_EOL;
 exit($failed ? 1 : 0);

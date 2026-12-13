@@ -123,12 +123,12 @@ file_put_contents('output.png', $png->build());
 | チャンクの追加・削除・差し替え | `pngaddchunk.php`, `pngdelchunk.php`, `pngreplacechunk.php` (追加・差し替えは iCCP と gAMA のみ。`-t` を省くと一覧を表示) |
 | CRC の確認・修正 | `pngcrc.php` (`-c` で作り直す) |
 | 作り直し | `pngrebuild.php` |
-| フィルタ種別の表示・変更 | `pngfilter.php` (`-s` で集計, `-n <filter>` で変更) |
+| フィルタ種別の表示・変更 | `pngfilter.php` (`-s` で集計、`-r 0〜4` で画素を保って変更。どちらも Adam7 対応) |
 | 埋め込まれた PNG の取り出し | `pngextract.php` (ファイル中の PNG シグネチャを探して `<prefix>NNNN.png` に書き出す) |
 
 # 既知の制限
 
-- `pngfilter.php -n` (`changeFilter()`) は各行のフィルタ種別のバイトを書き換えるだけで画素を再フィルタしないので、画像が変わる。インターレースも考慮しない (`dumpFilter()` も同じ)。
+- 従来の `-n` (`changeFilter()`) はフィルタ種別のバイトだけを書き換えるため、画素が変わります。インターレースにも対応しません。画素を保つには `-r` (`refilter()`) を使います。IDAT を再圧縮して 1 個にまとめ、古い位置を指す iDOT は削除します。APNG の fdAT は変更しません。
 - `pngaddchunk.php` は同じ種類のチャンクが既にあっても追加する。
 
 # Test

@@ -6,15 +6,16 @@ if (is_readable('vendor/autoload.php')) {
     require_once 'IO/PNG.php';
 }
 
-$options = getopt("f:sn:");
+$options = getopt("f:sn:r:");
 
 function usage() {
-    fprintf(STDERR, "Usage: php pngfilter.php -f <png_file> [-s] [-n <filter>]\n");
+    fprintf(STDERR, "Usage: php pngfilter.php -f <png_file> [-s] [-n <filter> | -r <filter>]\n");
     fprintf(STDERR, "ex) php pngfilter.php -f test.png -s\n");
-    fprintf(STDERR, "ex) php pngfilter.php -f test.png -n 4 > retult.png\n");
+    fprintf(STDERR, "ex) php pngfilter.php -f test.png -r 4 > result.png\n");
 }
 
-if (isset($options['f']) === false) {
+if (! isset($options['f']) || (isset($options['r']) &&
+    (isset($options['n']) || ! is_string($options['r']) || ! preg_match('/^[0-4]$/D', $options['r'])))) {
     usage();
     exit(1);
 }
@@ -36,16 +37,16 @@ $png = new IO_PNG();
 
 try {
     $png->parse($pngdata);
+    if (isset($options['r'])) {
+        $png->refilter((int)$options['r']);
+        echo $png->build();
+    } else if (is_null($filter)) {
+        $png->dumpFilter(array('summalize' => $summalize));
+    } else {
+        $png->changeFilter($filter);
+        echo $png->build();
+    }
 } catch (Exception $e) {
-    echo "Exception".$e->getMessage().PHP_EOL;
-}
-
-if (is_null($filter)) {
-    $opts = array(
-        'summalize'  => $summalize
-    );
-    $png->dumpFilter($opts);
-} else {
-    $png->changeFilter($filter);
-    echo $png->build();
+    fprintf(STDERR, "%s\n", $e->getMessage());
+    exit(1);
 }
